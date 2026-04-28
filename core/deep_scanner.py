@@ -14,7 +14,7 @@ try:
 except ImportError:
     _REQUESTS_OK = False
 
-OVERRIDE_THRESHOLD = 75
+OVERRIDE_THRESHOLD = 65
 
 
 def deep_scan_url(url: str) -> dict:
