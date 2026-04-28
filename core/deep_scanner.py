@@ -7,6 +7,19 @@ Runs alongside the ML model and overrides only when penalty >= 75.
 import re
 import socket
 import urllib.parse
+# --- Pattern-based similarity detection ---
+def normalize_for_similarity(d: str) -> str:
+    return (
+        d.replace("0", "o")
+         .replace("1", "l")
+         .replace("3", "e")
+         .replace("@", "a")
+    )
+
+def similarity_score(a: str, b: str) -> float:
+    # simple ratio (no external libs)
+    matches = sum(1 for x, y in zip(a, b) if x == y)
+    return matches / max(len(a), len(b))
 
 try:
     import requests as _requests
@@ -26,6 +39,19 @@ def deep_scan_url(url: str) -> dict:
 
     parsed = urllib.parse.urlparse(url)
     domain = parsed.netloc.lower()
+    # --- Pattern-based brand impersonation ---
+known_brands = ["google", "facebook", "paypal", "amazon", "bank"]
+
+base_domain = domain.split(".")[0]  # "g00gle" from g00gle.com
+normalized = normalize_for_similarity(base_domain)
+
+for brand in known_brands:
+    sim = similarity_score(normalized, brand)
+
+    # strong match but not exact → suspicious
+    if sim > 0.8 and base_domain != brand:
+        url_warnings.append(f"Pattern match with brand '{brand}' (similarity {sim:.2f})")
+        score_penalty += int(40 * sim)  # scaled penalty
 
     # 1. URL-Level Analysis
     if "@" in url:
@@ -60,7 +86,7 @@ def deep_scan_url(url: str) -> dict:
         socket.gethostbyname(domain)
     except Exception:
         dns_warnings.append("Domain does not resolve — likely fake or offline")
-        score_penalty += 10
+        score_penalty += 30
 
     # 3. Content Analysis
     if not _REQUESTS_OK:
