@@ -1,0 +1,116 @@
+"""
+core/deep_scanner.py
+Lightweight heuristic deep scan layer.
+Runs alongside the ML model and overrides only when penalty >= 75.
+"""
+
+import re
+import socket
+import urllib.parse
+
+try:
+    import requests as _requests
+    _REQUESTS_OK = True
+except ImportError:
+    _REQUESTS_OK = False
+
+OVERRIDE_THRESHOLD = 75
+
+
+def deep_scan_url(url: str) -> dict:
+    url_warnings:     list = []
+    dns_warnings:     list = []
+    content_warnings: list = []
+    nlp_warnings:     list = []
+    score_penalty:    int  = 0
+
+    parsed = urllib.parse.urlparse(url)
+    domain = parsed.netloc.lower()
+
+    # 1. URL-Level Analysis
+    if "@" in url:
+        url_warnings.append("Contains '@' symbol — credential-obfuscation risk")
+        score_penalty += 20
+
+    if domain.count("-") > 2:
+        url_warnings.append(f"Multiple hyphens in domain: {domain}")
+        score_penalty += 10
+
+    if re.search(r"\d+\.\d+\.\d+\.\d+", domain):
+        url_warnings.append("Domain is a raw IP address — highly suspicious")
+        score_penalty += 30
+
+    if len(url) > 100:
+        url_warnings.append("Unusually long URL — possible evasion tactic")
+        score_penalty += 5
+
+    _suspicious_url_kws = ["login", "verify", "secure", "account", "bank", "update", "paypal"]
+    found_kws = [kw for kw in _suspicious_url_kws if kw in url.lower()]
+    if found_kws:
+        url_warnings.append(f"Suspicious keywords in URL: {', '.join(found_kws)}")
+        score_penalty += 15
+
+    subdomain_parts = domain.split(".")
+    if len(subdomain_parts) > 3:
+        url_warnings.append(f"Excessive subdomain depth: {domain}")
+        score_penalty += 10
+
+    # 2. DNS Check
+    try:
+        socket.gethostbyname(domain)
+    except Exception:
+        dns_warnings.append("Domain does not resolve — likely fake or offline")
+        score_penalty += 10
+
+    # 3. Content Analysis
+    if not _REQUESTS_OK:
+        content_warnings.append("requests library unavailable — HTML analysis skipped")
+    else:
+        try:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            res = _requests.get(url, timeout=3, headers=headers, allow_redirects=True)
+            html = res.text.lower()
+
+            final_domain = urllib.parse.urlparse(res.url).netloc.lower()
+            if final_domain and final_domain != domain:
+                content_warnings.append(f"Redirected to a different domain: {final_domain}")
+                score_penalty += 15
+
+            if "<form" in html:
+                content_warnings.append("Web form detected — page requests user input")
+
+            if 'type="password"' in html or "type='password'" in html:
+                content_warnings.append("Password input field detected — credential-harvesting risk")
+                score_penalty += 20
+
+            if "<iframe" in html and ("display:none" in html or "visibility:hidden" in html):
+                content_warnings.append("Hidden iframe detected — possible malicious redirect")
+                score_penalty += 15
+
+            # 4. NLP Urgency Check
+            _urgency_kws = [
+                "immediately", "urgent", "suspended", "blocked",
+                "verify now", "limited time", "your account has been",
+            ]
+            found_urgency = [kw for kw in _urgency_kws if kw in html]
+            if len(found_urgency) >= 2:
+                nlp_warnings.append(f"Multiple urgency cues: {', '.join(found_urgency)}")
+                score_penalty += 20
+            elif len(found_urgency) == 1:
+                nlp_warnings.append(f"Urgency language detected: {found_urgency[0]}")
+                score_penalty += 8
+
+        except _requests.exceptions.Timeout:
+            content_warnings.append("Server timed out — common with phishing kits")
+            score_penalty += 10
+        except _requests.exceptions.RequestException:
+            pass
+
+    return {
+        "url_warnings":       url_warnings,
+        "dns_warnings":       dns_warnings,
+        "content_warnings":   content_warnings,
+        "nlp_warnings":       nlp_warnings,
+        "score_penalty":      score_penalty,
+        "override_threshold": OVERRIDE_THRESHOLD,
+    }
