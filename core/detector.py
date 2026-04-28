@@ -44,7 +44,7 @@ def predict_url(url: str) -> tuple:
 
         deep_report = deep_scan_url(url)
         penalty     = deep_report.get("score_penalty", 0)
-        threshold   = deep_report.get("override_threshold", 75)
+        threshold   = deep_report.get("override_threshold", 65)
 
         if penalty >= threshold:
             prediction        = 1
