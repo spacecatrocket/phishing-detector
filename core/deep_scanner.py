@@ -1,12 +1,14 @@
 """
 core/deep_scanner.py
 Lightweight heuristic deep scan layer.
-Runs alongside the ML model and overrides only when penalty >= 75.
+Runs alongside the ML model and overrides only when penalty >= 65.
 """
 
 import re
 import socket
 import urllib.parse
+from difflib import SequenceMatcher
+
 # --- Pattern-based similarity detection ---
 def normalize_for_similarity(d: str) -> str:
     return (
@@ -17,15 +19,15 @@ def normalize_for_similarity(d: str) -> str:
     )
 
 def similarity_score(a: str, b: str) -> float:
-    # simple ratio (no external libs)
-    matches = sum(1 for x, y in zip(a, b) if x == y)
-    return matches / max(len(a), len(b))
+    return SequenceMatcher(None, a, b).ratio()
+
 
 try:
     import requests as _requests
     _REQUESTS_OK = True
 except ImportError:
     _REQUESTS_OK = False
+
 
 OVERRIDE_THRESHOLD = 65
 
@@ -38,20 +40,27 @@ def deep_scan_url(url: str) -> dict:
     score_penalty:    int  = 0
 
     parsed = urllib.parse.urlparse(url)
-    domain = parsed.netloc.lower()
+    domain = parsed.netloc.split(":")[0].lower()
+
     # --- Pattern-based brand impersonation ---
-known_brands = ["google", "facebook", "paypal", "amazon", "bank"]
+    known_brands = ["google", "facebook", "paypal", "amazon", "bank"]
 
-base_domain = domain.split(".")[0]  # "g00gle" from g00gle.com
-normalized = normalize_for_similarity(base_domain)
+    base_domain = domain.split(".")[0]
+    normalized = normalize_for_similarity(base_domain)
 
-for brand in known_brands:
-    sim = similarity_score(normalized, brand)
+    for brand in known_brands:
+        sim = similarity_score(normalized, brand)
 
-    # strong match but not exact → suspicious
-    if sim > 0.8 and base_domain != brand:
-        url_warnings.append(f"Pattern match with brand '{brand}' (similarity {sim:.2f})")
-        score_penalty += int(40 * sim)  # scaled penalty
+        if sim > 0.8 and base_domain != brand:
+            url_warnings.append(
+                f"Pattern match with brand '{brand}' (similarity {sim:.2f})"
+            )
+            score_penalty += int(60 * sim)
+
+    # --- Numeric domain check ---
+    if re.search(r"[0-9]", domain):
+        url_warnings.append("Numeric characters in domain — possible spoofing")
+        score_penalty += 15
 
     # 1. URL-Level Analysis
     if "@" in url:
@@ -93,7 +102,7 @@ for brand in known_brands:
         content_warnings.append("requests library unavailable — HTML analysis skipped")
     else:
         try:
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            headers = {"User-Agent": "Mozilla/5.0"}
             res = _requests.get(url, timeout=3, headers=headers, allow_redirects=True)
             html = res.text.lower()
 
@@ -113,7 +122,7 @@ for brand in known_brands:
                 content_warnings.append("Hidden iframe detected — possible malicious redirect")
                 score_penalty += 15
 
-            # 4. NLP Urgency Check
+            # NLP urgency
             _urgency_kws = [
                 "immediately", "urgent", "suspended", "blocked",
                 "verify now", "limited time", "your account has been",
