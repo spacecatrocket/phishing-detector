@@ -43,7 +43,7 @@ def deep_scan_url(url: str) -> dict:
     domain = parsed.netloc.split(":")[0].lower()
 
     # --- Pattern-based brand impersonation ---
-    known_brands = ["google", "facebook", "https://psvcet.ac.in/,"paypal", "amazon", "bank"]
+    known_brands = ["google", "facebook", "https://psvcet.ac.in/","paypal", "amazon", "bank"]
 
     base_domain = domain.split(".")[0]
     normalized = normalize_for_similarity(base_domain)
